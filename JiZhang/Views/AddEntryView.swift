@@ -17,7 +17,6 @@ struct AddEntryView: View {
     @State private var selectedCategoryID: UUID?
     @State private var showDatePicker = false
     @State private var gridContentHeight: CGFloat = 0
-    @State private var measuredContentHeight: CGFloat = 0
     @FocusState private var noteFocused: Bool
 
     /// 除分类区以外的高度：顶部切换栏 + 金额 + 备注 + 键盘
@@ -73,12 +72,6 @@ struct AddEntryView: View {
                 bottomPanel
             }
             .background(Theme.pageBackground)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(key: ContentHeightKey.self, value: proxy.size.height)
-                }
-            }
-            .onPreferenceChange(ContentHeightKey.self) { measuredContentHeight = $0 }
             .toolbar(.hidden, for: .navigationBar)
             .onAppear {
                 if selectedCategoryID == nil {
@@ -99,13 +92,10 @@ struct AddEntryView: View {
         .presentationBackground(Color(.secondarySystemGroupedBackground))
     }
 
+    /// 弹窗高度始终按「未聚焦、含自定义键盘」的内容计算，聚焦备注时不再变化，
+    /// 避免 detent 随键盘弹出/收起变化导致内容错位
     private var sheetHeight: CGFloat {
-        let contentHeight = measuredContentHeight > 0 ? measuredContentHeight : estimatedContentHeight
-        return contentHeight + bottomSafeInset
-    }
-
-    private var estimatedContentHeight: CGFloat {
-        chromeHeight + categoryAreaHeight
+        chromeHeight + categoryAreaHeight + bottomSafeInset
     }
 
     private var estimatedGridHeight: CGFloat {
@@ -114,6 +104,7 @@ struct AddEntryView: View {
     }
 
     private var categoryAreaHeight: CGFloat {
+        if availableCategories.isEmpty { return 180 }
         let content = gridContentHeight > 0 ? gridContentHeight : estimatedGridHeight
         return min(content, maxCategoryAreaHeight)
     }
@@ -209,8 +200,8 @@ struct AddEntryView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .scrollBounceBehavior(.basedOnSize)
-        .frame(maxWidth: .infinity)
-        .frame(height: availableCategories.isEmpty ? 180 : categoryAreaHeight)
+        // 弹性高度：未聚焦时占满分类区，聚焦备注时被系统键盘压缩、自动滚动
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onPreferenceChange(GridHeightKey.self) { height in
             guard height > 0 else { return }
             gridContentHeight = height
@@ -504,13 +495,6 @@ private struct KeyButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .opacity(configuration.isPressed ? 0.55 : 1)
-    }
-}
-
-private struct ContentHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
     }
 }
 

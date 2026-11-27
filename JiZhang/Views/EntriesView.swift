@@ -91,9 +91,9 @@ struct EntriesView: View {
             .contentMargins(.bottom, 84, for: .scrollContent)
             .navigationTitle("明细")
             .searchable(text: $searchText, prompt: "搜索备注或分类")
-            .overlay(alignment: .bottomLeading) {
+            .overlay(alignment: .bottomTrailing) {
                 addEntryButton
-                    .padding(.leading, 20)
+                    .padding(.trailing, 20)
                     .padding(.bottom, 16)
             }
             .sheet(isPresented: $showAdd) {

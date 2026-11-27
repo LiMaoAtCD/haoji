@@ -264,7 +264,8 @@ struct StatsView: View {
         HStack(spacing: 6) {
             ForEach(EntryKind.allCases) { item in
                 Button {
-                    withAnimation(.snappy) { selectedKind = item }
+                    // 不加 withAnimation：圆环图扇区身份整体更换，动画过渡会导致颜色闪烁
+                    selectedKind = item
                 } label: {
                     Text(item.title)
                         .font(.caption.weight(.semibold))
@@ -278,6 +279,7 @@ struct StatsView: View {
                 .buttonStyle(.plain)
             }
         }
+        .animation(.snappy, value: selectedKind)
     }
 
     private var emptyDonut: some View {
