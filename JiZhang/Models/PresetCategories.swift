@@ -38,10 +38,8 @@ enum PresetCategories {
     @MainActor
     static func seedIfNeeded(_ context: ModelContext) {
         let defaults = UserDefaults.standard
-        let ubiquity = NSUbiquitousKeyValueStore.default
 
-        // 本机或同一 iCloud 账号任意设备已生成过预设，就不重复写入
-        if defaults.bool(forKey: seededKey) || ubiquity.bool(forKey: seededKey) {
+        if defaults.bool(forKey: seededKey) {
             return
         }
 
@@ -69,8 +67,6 @@ enum PresetCategories {
         }
 
         defaults.set(true, forKey: seededKey)
-        ubiquity.set(true, forKey: seededKey)
-        ubiquity.synchronize()
     }
 
     @MainActor
@@ -79,7 +75,6 @@ enum PresetCategories {
         guard !defaults.bool(forKey: childPresetKey) else { return }
 
         let existing = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
-        // 本地还没有任何分类时，说明数据尚未从 iCloud 导入，等云端数据到达即可
         guard !existing.isEmpty else { return }
         let hasChild = existing.contains { $0.kindRaw == EntryKind.expense.rawValue && $0.name == "孩子" }
         if !hasChild {

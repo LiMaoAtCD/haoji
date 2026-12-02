@@ -13,7 +13,6 @@ enum EntryKind: String, CaseIterable, Identifiable {
     var color: Color { self == .expense ? Theme.expense : Theme.income }
 }
 
-// CloudKit 约束：不使用唯一约束，所有属性提供默认值
 @Model
 final class LedgerCategory {
     var id: UUID = UUID()

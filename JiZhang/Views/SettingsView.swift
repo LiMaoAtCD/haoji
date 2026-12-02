@@ -6,7 +6,6 @@ struct SettingsView: View {
     @Query private var entries: [LedgerEntry]
     @Query private var categories: [LedgerCategory]
 
-    @StateObject private var syncStatus = SyncStatus.shared
     @State private var showClearAlert = false
     @State private var showDemoAlert = false
 
@@ -27,6 +26,12 @@ struct SettingsView: View {
                     }
 
                     NavigationLink {
+                        BackupView()
+                    } label: {
+                        Label("备份与恢复", systemImage: "externaldrive.badge.checkmark")
+                    }
+
+                    NavigationLink {
                         CategoriesView()
                     } label: {
                         Label("分类管理", systemImage: "square.grid.2x2")
@@ -35,21 +40,17 @@ struct SettingsView: View {
 
                 Section {
                     HStack {
-                        Label("iCloud 同步", systemImage: "icloud")
+                        Label("存储方式", systemImage: "internaldrive")
                         Spacer()
-                        Text(syncStatus.mode == .cloud ? "已开启" : "仅本机")
-                            .foregroundStyle(syncStatus.mode == .cloud ? Color.green : Color.secondary)
+                        Text("仅本机")
+                            .foregroundStyle(.secondary)
                     }
 
-                    Text(syncStatus.mode == .cloud
-                         ? "数据保存在你的 iCloud 私有空间：删除或重装 App 后可恢复，登录同一 Apple ID 的其他设备也会自动同步。"
-                         : "当前为本地存储模式。iCloud 同步需要付费开发者账号开启 iCloud 能力；在此期间可用「导出账单」把 CSV 存到 iCloud Drive 备份，重装后用「导入账单」恢复。")
+                    Text("数据保存在本机。可用「备份与恢复」自动备份到本机或 iCloud Drive 文件夹，也可导出 CSV 存档。")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {
                     Text("数据安全")
-                } footer: {
-                    Text("同步由系统在后台完成，多设备更新可能有短暂延迟。")
                 }
 
                 Section {

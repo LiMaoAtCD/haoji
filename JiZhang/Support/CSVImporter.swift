@@ -174,13 +174,7 @@ enum CSVImporter {
             } else if character == "," {
                 row.append(field)
                 field = ""
-            } else if character == "\n" || character == "\r" {
-                if character == "\r" {
-                    let next = content.index(after: index)
-                    if next < content.endIndex, content[next] == "\n" {
-                        index = next
-                    }
-                }
+            } else if character.isNewline {
                 row.append(field)
                 field = ""
                 rows.append(row)

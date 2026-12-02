@@ -8,6 +8,7 @@ struct EntriesView: View {
     @State private var anchor = Date.now
     @State private var searchText = ""
     @State private var showAdd = false
+    @State private var didShowInitialAdd = false
     @State private var editingEntry: LedgerEntry?
     @State private var pendingDelete: LedgerEntry?
 
@@ -98,6 +99,14 @@ struct EntriesView: View {
             }
             .sheet(isPresented: $showAdd) {
                 AddEntryView()
+            }
+            .task {
+                // 冷启动默认直接弹出记账弹窗；仅首次进入触发，避免切回标签页时重复弹出
+                guard !didShowInitialAdd else { return }
+                didShowInitialAdd = true
+                // 稍微等待根视图完成首帧布局，确保首次展示不会丢失
+                try? await Task.sleep(for: .milliseconds(150))
+                showAdd = true
             }
             .sheet(item: $editingEntry) { entry in
                 AddEntryView(entry: entry)
