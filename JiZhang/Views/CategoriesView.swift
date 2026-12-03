@@ -14,6 +14,7 @@ struct CategoryDraft: Identifiable {
 
 struct CategoriesView: View {
     @Environment(\.modelContext) private var context
+    @Environment(\.editMode) private var editMode
     @Query(sort: [SortDescriptor(\LedgerCategory.kindRaw), SortDescriptor(\LedgerCategory.sortOrder)])
     private var categories: [LedgerCategory]
 
@@ -22,6 +23,8 @@ struct CategoriesView: View {
 
     private var expenseCategories: [LedgerCategory] { categories.filter { $0.kind == .expense } }
     private var incomeCategories: [LedgerCategory] { categories.filter { $0.kind == .income } }
+
+    private var isEditing: Bool { editMode?.wrappedValue.isEditing == true }
 
     private var deleteAlert: Binding<Bool> {
         Binding(
@@ -36,12 +39,15 @@ struct CategoriesView: View {
             categorySection(title: "收入分类", items: incomeCategories)
             Section {
             } footer: {
-                Text("点击分类可编辑，左滑可删除。删除分类后，原有记录会显示为「未分类」。")
+                Text("点击分类可编辑，左滑可删除；点击「编辑」后可拖动调整分类顺序。删除分类后，原有记录会显示为「未分类」。")
             }
         }
         .navigationTitle("分类管理")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                EditButton()
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button {
@@ -83,8 +89,21 @@ struct CategoriesView: View {
                 ForEach(items) { category in
                     row(category)
                 }
+                .onMove { source, destination in
+                    move(items, from: source, to: destination)
+                }
             }
         }
+    }
+
+    /// 拖动排序后把该类型的 sortOrder 重排为 0...n，保证顺序持久化
+    private func move(_ items: [LedgerCategory], from source: IndexSet, to destination: Int) {
+        var reordered = items
+        reordered.move(fromOffsets: source, toOffset: destination)
+        for (index, category) in reordered.enumerated() {
+            category.sortOrder = index
+        }
+        try? context.save()
     }
 
     private func row(_ category: LedgerCategory) -> some View {
@@ -95,12 +114,15 @@ struct CategoriesView: View {
             Text("\(category.entries.count) 笔")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            if !isEditing {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture {
+            guard !isEditing else { return }
             draft = CategoryDraft(category: category, kind: category.kind)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
