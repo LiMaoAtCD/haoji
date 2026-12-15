@@ -22,6 +22,8 @@ struct BackupDocument: Codable {
 
     var version: Int
     var createdAt: Date
+    /// 年度备份记录的年份；手动导出全量文件与旧版备份为 nil
+    var year: Int?
     var categories: [CategoryRecord]
     var entries: [EntryRecord]
 }
@@ -50,14 +52,13 @@ enum BackupError: LocalizedError {
 
 enum BackupService {
     static let autoBackupEnabledKey = "jizhang.autoBackup.enabled.v1"
-    static let maxSnapshots = 14
     static let snapshotFolderName = "备份"
-    static let externalFileName = "好记备份.json"
+    static let yearlyFilePrefix = "好记备份-"
 
     private static let folderBookmarkKey = "jizhang.backupFolder.bookmark.v1"
     private static let folderNameKey = "jizhang.backupFolder.name.v1"
     private static let lastBackupKey = "jizhang.backup.lastDate.v1"
-    private static let signatureKey = "jizhang.backup.lastSignature.v1"
+    private static let signaturesKey = "jizhang.backup.yearSignatures.v1"
 
     // MARK: - 设置
 
@@ -91,7 +92,7 @@ enum BackupService {
     }
 
     @MainActor
-    static func makeDocument(entries: [LedgerEntry], categories: [LedgerCategory]) -> BackupDocument {
+    static func makeDocument(entries: [LedgerEntry], categories: [LedgerCategory], year: Int? = nil) -> BackupDocument {
         let categoryRecords = categories
             .sorted { ($0.kindRaw, $0.sortOrder) < ($1.kindRaw, $1.sortOrder) }
             .map {
@@ -118,7 +119,7 @@ enum BackupService {
                 )
             }
 
-        return BackupDocument(version: 1, createdAt: .now, categories: categoryRecords, entries: entryRecords)
+        return BackupDocument(version: 1, createdAt: .now, year: year, categories: categoryRecords, entries: entryRecords)
     }
 
     @MainActor
@@ -137,7 +138,7 @@ enum BackupService {
         }
     }
 
-    // MARK: - 本机快照
+    // MARK: - 年度备份文件
 
     private static let dayFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -145,6 +146,16 @@ enum BackupService {
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter
     }()
+
+    private static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        return calendar
+    }()
+
+    private static func year(of date: Date) -> Int {
+        calendar.component(.year, from: date)
+    }
 
     private static var documentsURL: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -154,18 +165,31 @@ enum BackupService {
         documentsURL.appendingPathComponent(snapshotFolderName, isDirectory: true)
     }
 
+    static var currentYear: Int {
+        year(of: .now)
+    }
+
+    static func yearlyName(for year: Int) -> String {
+        "\(yearlyFilePrefix)\(year).json"
+    }
+
+    static func fullExportName(for date: Date) -> String {
+        "\(yearlyFilePrefix)\(dayFormatter.string(from: date)).json"
+    }
+
     static func snapshotURLs() -> [URL] {
         guard let items = try? FileManager.default.contentsOfDirectory(
             at: snapshotFolderURL,
             includingPropertiesForKeys: nil
         ) else { return [] }
         return items
-            .filter { $0.lastPathComponent.hasPrefix("好记备份-") && $0.pathExtension == "json" }
+            .filter { url in
+                let name = url.lastPathComponent
+                guard name.hasPrefix(yearlyFilePrefix), url.pathExtension == "json" else { return false }
+                let yearPart = name.dropFirst(yearlyFilePrefix.count).dropLast(".json".count)
+                return yearPart.count == 4 && yearPart.allSatisfy(\.isNumber)
+            }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
-    }
-
-    static func snapshotName(for date: Date) -> String {
-        "好记备份-\(dayFormatter.string(from: date)).json"
     }
 
     // MARK: - 外部文件夹（iCloud Drive 等）
@@ -201,7 +225,7 @@ enum BackupService {
 
     // MARK: - 自动备份
 
-    /// 内容有变化或目标文件缺失时写入；返回是否真的写了新文件。
+    /// 按年份拆分写入，只重写内容有变化的年份；返回是否真的写了新文件。
     @MainActor
     @discardableResult
     static func performAutoBackup(context: ModelContext, force: Bool = false) -> Bool {
@@ -211,36 +235,68 @@ enum BackupService {
         guard !entries.isEmpty else { return false }
         let categories = (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? []
 
-        let document = makeDocument(entries: entries, categories: categories)
-        var comparable = document
-        comparable.createdAt = Date(timeIntervalSince1970: 0)
-        guard let signature = try? encoder.encode(comparable) else { return false }
-        guard let data = try? encoder.encode(document) else { return false }
+        let entriesByYear = Dictionary(grouping: entries, by: { year(of: $0.date) })
+        var signatures = storedSignatures()
 
-        let changed = UserDefaults.standard.data(forKey: signatureKey) != signature
+        let folder = resolvedBackupFolder()
+        let accessed = folder?.startAccessingSecurityScopedResource() ?? false
+        defer { if let folder, accessed { folder.stopAccessingSecurityScopedResource() } }
+
         var wrote = false
+        var signaturesChanged = false
 
-        let snapshotURL = snapshotFolderURL.appendingPathComponent(snapshotName(for: .now))
-        if changed || !FileManager.default.fileExists(atPath: snapshotURL.path) {
-            try? FileManager.default.createDirectory(at: snapshotFolderURL, withIntermediateDirectories: true)
-            if write(data, to: snapshotURL) { wrote = true }
-        }
+        for (year, yearEntries) in entriesByYear.sorted(by: { $0.key > $1.key }) {
+            let document = makeDocument(entries: yearEntries, categories: categories, year: year)
+            var comparable = document
+            comparable.createdAt = Date(timeIntervalSince1970: 0)
+            guard let signature = try? encoder.encode(comparable),
+                  let data = try? encoder.encode(document) else { continue }
 
-        if let folder = resolvedBackupFolder() {
-            let accessed = folder.startAccessingSecurityScopedResource()
-            defer { if accessed { folder.stopAccessingSecurityScopedResource() } }
-            let externalURL = folder.appendingPathComponent(externalFileName)
-            if changed || !FileManager.default.fileExists(atPath: externalURL.path) {
-                if write(data, to: externalURL) { wrote = true }
+            let key = String(year)
+            let changed = signatures[key] != signature
+
+            let localURL = snapshotFolderURL.appendingPathComponent(yearlyName(for: year))
+            var localOK = true
+            if changed || !FileManager.default.fileExists(atPath: localURL.path) {
+                if !FileManager.default.fileExists(atPath: snapshotFolderURL.path) {
+                    try? FileManager.default.createDirectory(at: snapshotFolderURL, withIntermediateDirectories: true)
+                }
+                localOK = write(data, to: localURL)
+                if localOK { wrote = true }
+            }
+
+            var externalOK = true
+            if let folder {
+                let externalURL = folder.appendingPathComponent(yearlyName(for: year))
+                if changed || !FileManager.default.fileExists(atPath: externalURL.path) {
+                    externalOK = write(data, to: externalURL)
+                    if externalOK { wrote = true }
+                }
+            }
+
+            // 只有所有目标都写入成功才记录签名，避免失败后下次跳过
+            if localOK && externalOK, signatures[key] != signature {
+                signatures[key] = signature
+                signaturesChanged = true
             }
         }
 
-        pruneSnapshots()
+        if signaturesChanged {
+            UserDefaults.standard.set(signatures, forKey: signaturesKey)
+        }
         if wrote {
             UserDefaults.standard.set(Date.now, forKey: lastBackupKey)
-            UserDefaults.standard.set(signature, forKey: signatureKey)
         }
         return wrote
+    }
+
+    private static func storedSignatures() -> [String: Data] {
+        guard let raw = UserDefaults.standard.dictionary(forKey: signaturesKey) else { return [:] }
+        var result: [String: Data] = [:]
+        for (key, value) in raw {
+            if let data = value as? Data { result[key] = data }
+        }
+        return result
     }
 
     private static func write(_ data: Data, to url: URL) -> Bool {
@@ -252,15 +308,14 @@ enum BackupService {
         }
     }
 
-    private static func pruneSnapshots() {
-        let urls = snapshotURLs()
-        guard urls.count > maxSnapshots else { return }
-        for url in urls.dropFirst(maxSnapshots) {
-            try? FileManager.default.removeItem(at: url)
-        }
-    }
-
     // MARK: - 恢复
+
+    /// 备份文件涉及的年份：年度文件取标注年份，全量文件取记录日期所在年份。
+    static func affectedYears(for document: BackupDocument) -> [Int] {
+        var years = Set(document.entries.map { year(of: $0.date) })
+        if let year = document.year { years.insert(year) }
+        return years.sorted()
+    }
 
     @MainActor
     static func restore(_ document: BackupDocument, context: ModelContext) throws -> BackupRestoreResult {
@@ -269,16 +324,23 @@ enum BackupService {
             throw BackupError.emptyBackup
         }
 
-        for entry in (try? context.fetch(FetchDescriptor<LedgerEntry>())) ?? [] {
+        let years = Set(affectedYears(for: document))
+        for entry in (try? context.fetch(FetchDescriptor<LedgerEntry>())) ?? [] where years.contains(year(of: entry.date)) {
             context.delete(entry)
         }
-        for category in (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? [] {
-            context.delete(category)
-        }
-        try context.save()
 
         var categoryLookup: [String: LedgerCategory] = [:]
+        for category in (try? context.fetch(FetchDescriptor<LedgerCategory>())) ?? [] {
+            categoryLookup["\(category.kindRaw)|\(category.name)"] = category
+        }
         for record in document.categories {
+            let key = "\(record.kind)|\(record.name)"
+            if let existing = categoryLookup[key] {
+                existing.icon = record.icon
+                existing.colorHex = record.colorHex
+                existing.sortOrder = record.sortOrder
+                continue
+            }
             let category = LedgerCategory(
                 name: record.name,
                 icon: record.icon,
@@ -287,7 +349,7 @@ enum BackupService {
                 sortOrder: record.sortOrder
             )
             context.insert(category)
-            categoryLookup["\(record.kind)|\(record.name)"] = category
+            categoryLookup[key] = category
         }
 
         for record in document.entries {

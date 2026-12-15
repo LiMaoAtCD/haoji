@@ -26,7 +26,7 @@ struct BackupView: View {
                 Toggle("自动备份", isOn: $autoBackupEnabled)
 
                 LabeledContent("上次备份", value: lastBackupText)
-                LabeledContent("本机备份", value: "\(snapshotCount) 份")
+                LabeledContent("本机备份", value: "\(snapshotCount) 个年度文件")
 
                 Button {
                     backupNow()
@@ -36,7 +36,7 @@ struct BackupView: View {
             } header: {
                 Text("自动备份")
             } footer: {
-                Text("打开 App 或切到后台时，如果有新记录会自动在本机「备份」文件夹存一份当天快照，保留最近 \(BackupService.maxSnapshots) 份。本机备份在删除 App 时会一起消失。")
+                Text("打开 App 或切到后台时，如果有新记录会自动按年份备份到本机「备份」文件夹（如 \(BackupService.yearlyName(for: BackupService.currentYear))），只重写内容有变化的年份，旧年份文件保持不动。本机备份在删除 App 时会一起消失。")
             }
 
             Section {
@@ -58,7 +58,7 @@ struct BackupView: View {
             } header: {
                 Text("文件夹同步")
             } footer: {
-                Text("进入目标文件夹（例如 iCloud Drive 里的「好记」）后点右上角「打开」选中它。之后每次自动备份都会把完整的「\(BackupService.externalFileName)」写入其中，相当于接近云同步；删除或重装 App 后需要重新选择。")
+                Text("进入目标文件夹（例如 iCloud Drive 里的「好记」）后点右上角「打开」选中它。之后每次自动备份都会按年份把「\(BackupService.yearlyFilePrefix)年份.json」写入其中，只更新有变化的年份；删除或重装 App 后需要重新选择。")
             }
 
             Section {
@@ -76,7 +76,7 @@ struct BackupView: View {
             } header: {
                 Text("手动导出与恢复")
             } footer: {
-                Text("备份包含全部记录和分类设置（名称、图标、颜色、排序）。恢复会覆盖当前全部数据。也可以在「文件」App → 我的 iPhone → 好记 → \(BackupService.snapshotFolderName) 里找到自动备份并拖到 iCloud Drive 或电脑上。")
+                Text("手动导出生成包含全部年份的单个 JSON 文件，备份含全部记录和分类设置（名称、图标、颜色、排序）。恢复年度文件只替换对应年份的记录，其他年份保留；恢复全量文件会替换备份涉及的年份。也可以在「文件」App → 我的 iPhone → 好记 → \(BackupService.snapshotFolderName) 里找到自动备份并拖到 iCloud Drive 或电脑上。")
             }
         }
         .navigationTitle("备份与恢复")
@@ -116,7 +116,7 @@ struct BackupView: View {
             case .confirmRestore(let pending):
                 return Alert(
                     title: Text("恢复备份？"),
-                    message: Text("将用「\(pending.fileName)」覆盖当前全部数据：\(pending.document.entries.count) 笔记录、\(pending.document.categories.count) 个分类。此操作无法撤销。"),
+                    message: Text(restoreMessage(for: pending)),
                     primaryButton: .destructive(Text("恢复")) {
                         runRestore(pending)
                     },
@@ -150,7 +150,7 @@ struct BackupView: View {
                 return
             }
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent(BackupService.snapshotName(for: .now))
+                .appendingPathComponent(BackupService.fullExportName(for: .now))
             try data.write(to: url, options: .atomic)
             shareItem = ExportedFile(url: url)
         } catch {
@@ -168,7 +168,7 @@ struct BackupView: View {
                 try BackupService.setBackupFolder(url)
                 _ = BackupService.performAutoBackup(context: context)
                 refresh()
-                showAlert(.success("已选择「\(url.lastPathComponent)」。之后每次自动备份都会把完整备份写入这个文件夹。"))
+                showAlert(.success("已选择「\(url.lastPathComponent)」。之后每次自动备份都会把各年份备份写入这个文件夹。"))
             } catch {
                 showAlert(.error(error.localizedDescription))
             }
@@ -193,6 +193,16 @@ struct BackupView: View {
         case .failure(let error):
             showAlert(.error(error.localizedDescription))
         }
+    }
+
+    private func restoreMessage(for pending: PendingRestore) -> String {
+        let years = BackupService.affectedYears(for: pending.document)
+        let content = "\(pending.document.entries.count) 笔记录、\(pending.document.categories.count) 个分类"
+        guard !years.isEmpty else {
+            return "将用「\(pending.fileName)」合并分类设置（\(content)），现有记录不变。此操作无法撤销。"
+        }
+        let yearText = years.map { "\($0) 年" }.joined(separator: "、")
+        return "将用「\(pending.fileName)」替换当前 \(yearText) 的记录（备份含 \(content)），其他年份的数据保留。此操作无法撤销。"
     }
 
     private func runRestore(_ pending: PendingRestore) {
